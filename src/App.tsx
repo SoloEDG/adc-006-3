@@ -1,17 +1,20 @@
 import { useMemo, useState } from 'react'
 import {
   Activity, ArrowDownToLine, ArrowRight, Boxes, Check, CirclePlay, Gauge,
-  Layers3, RotateCcw, ShieldCheck, StepForward, X,
+  Layers3, RotateCcw, ShieldCheck, StepForward, Timer, X,
 } from 'lucide-react'
 import { benchmark, createInitialState, invariantReport, PAGE_BYTES, runRound, setDraftLength, setPageSize, type LabState } from './domain'
+import PauseConsole from './PauseConsole'
+import RecoveryView from './RecoveryView'
 
-type View = 'trace' | 'draft' | 'cache' | 'records' | 'compare'
+type View = 'trace' | 'draft' | 'cache' | 'records' | 'compare' | 'recovery'
 const views: Array<{ id: View; label: string; icon: typeof Activity }> = [
   { id: 'trace', label: '解码轨迹', icon: Activity },
   { id: 'draft', label: '草稿与验证', icon: ShieldCheck },
   { id: 'cache', label: 'KV Cache', icon: Layers3 },
   { id: 'records', label: '接受 / 拒绝', icon: Boxes },
   { id: 'compare', label: '吞吐对比', icon: Gauge },
+  { id: 'recovery', label: '断点恢复', icon: Timer },
 ]
 
 function formatBytes(value: number) {
@@ -22,6 +25,7 @@ export default function App() {
   const [state, setState] = useState<LabState>(() => createInitialState())
   const [view, setView] = useState<View>('trace')
   const [comparisonLength, setComparisonLength] = useState(4)
+  const [pauseActive, setPauseActive] = useState(false)
   const errors = invariantReport(state)
   const latest = state.records.at(-1)
   const activePages = state.pages.filter((page) => page.state === 'active')
@@ -75,7 +79,7 @@ export default function App() {
           <span><strong>SPEC DECODE</strong><small>INFERENCE LAB</small></span>
         </a>
         <div className="project-status"><span className="live-dot" /> 本地模拟器 <span className="status-divider" /> run {String(state.records.length).padStart(3, '0')}</div>
-        <div className="top-actions"><span className="model-tag">DRAFT-7B <ArrowRight size={12} /> VERIFY-70B</span><button className="icon-button" title="重置实验" aria-label="重置实验" onClick={reset}><RotateCcw size={16} /></button></div>
+        <div className="top-actions"><span className="model-tag">DRAFT-7B <ArrowRight size={12} /> VERIFY-70B</span><button className="icon-button" title={pauseActive ? '暂停式草稿进行中，请先继续、完成或取消' : '重置实验'} aria-label="重置实验" onClick={reset} disabled={pauseActive}><RotateCcw size={16} /></button></div>
       </header>
 
       <main>
@@ -93,13 +97,15 @@ export default function App() {
             {views.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? 'view-tab active' : 'view-tab'} onClick={() => setView(id)} aria-current={view === id ? 'page' : undefined}><Icon size={15} /><span>{label}</span></button>)}
           </nav>
           <div className="run-controls">
-            <button className="icon-button" title="单步执行" aria-label="单步执行" onClick={step}><StepForward size={16} /></button>
-            <button className="run-button" onClick={() => runSeveral(5)}><CirclePlay size={16} />运行 5 轮</button>
-            <button className="icon-button" title="重置实验" aria-label="重置实验" onClick={reset}><RotateCcw size={16} /></button>
+            <button className="icon-button" title="单步执行" aria-label="单步执行" onClick={step} disabled={pauseActive}><StepForward size={16} /></button>
+            <button className="run-button" onClick={() => runSeveral(5)} disabled={pauseActive}><CirclePlay size={16} />运行 5 轮</button>
+            <button className="icon-button" title="重置实验" aria-label="重置实验" onClick={reset} disabled={pauseActive}><RotateCcw size={16} /></button>
           </div>
         </div>
 
-        {view === 'trace' && <section className="trace-layout">
+        {view === 'trace' && <div className="trace-view-stack">
+          <PauseConsole committed={state} onCommitted={setState} onSessionChange={setPauseActive} />
+          <section className="trace-layout">
           <div className="primary-column">
             <section className="panel decode-panel">
               <div className="panel-heading"><div><div className="panel-kicker">ROUND {String(state.records.length + 1).padStart(2, '0')}</div><h2>本轮推测与验证</h2></div><span className="model-tag small">position {state.tokens.length}</span></div>
@@ -127,10 +133,11 @@ export default function App() {
             </section>
           </div>
           <aside className="side-column">
-            <section className="panel controls-panel"><div className="panel-heading compact"><div><div className="panel-kicker">EXPERIMENT</div><h2>运行参数</h2></div><button className="icon-button" title="恢复默认参数" aria-label="恢复默认参数" onClick={reset}><RotateCcw size={14} /></button></div>
-              <label className="field-label" htmlFor="draft-length">草稿长度 <strong>{state.draftLength} tokens</strong></label><input id="draft-length" type="range" min="1" max="8" value={state.draftLength} onChange={(event) => setState((current) => setDraftLength(current, Number(event.target.value)))} />
+            <section className="panel controls-panel"><div className="panel-heading compact"><div><div className="panel-kicker">EXPERIMENT</div><h2>运行参数</h2></div><button className="icon-button" title={pauseActive ? '暂停式草稿进行中，请先完成或取消' : '恢复默认参数'} aria-label="恢复默认参数" onClick={reset} disabled={pauseActive}><RotateCcw size={14} /></button></div>
+              <label className="field-label" htmlFor="draft-length">草稿长度 <strong>{state.draftLength} tokens</strong></label><input id="draft-length" type="range" min="1" max="8" value={state.draftLength} disabled={pauseActive} onChange={(event) => setState((current) => setDraftLength(current, Number(event.target.value)))} />
               <div className="range-labels"><span>1</span><span>8</span></div>
-              <label className="field-label" htmlFor="page-size">缓存页容量</label><select id="page-size" value={state.pageSize} onChange={(event) => changePageSize(Number(event.target.value))}><option value={2}>2 tokens / page</option><option value={4}>4 tokens / page</option><option value={8}>8 tokens / page</option></select>
+              <label className="field-label" htmlFor="page-size">缓存页容量</label><select id="page-size" value={state.pageSize} disabled={pauseActive} onChange={(event) => changePageSize(Number(event.target.value))}><option value={2}>2 tokens / page</option><option value={4}>4 tokens / page</option><option value={8}>8 tokens / page</option></select>
+              {pauseActive && <div className="control-note"><span className="note-mark"><ShieldCheck size={12} /></span>暂停式草稿进行中：参数锁定，完成或取消后恢复</div>}
               <div className="control-note"><span className="note-mark"><Check size={12} /></span>每轮使用确定性验证序列，便于复现实验</div>
             </section>
             <section className="panel cache-summary"><div className="panel-heading compact"><div><div className="panel-kicker">MEMORY STATE</div><h2>缓存概况</h2></div><button className="text-link" onClick={() => setView('cache')}>查看页面 <ArrowRight size={13} /></button></div>
@@ -139,7 +146,10 @@ export default function App() {
             </section>
             <section className={'invariant-status ' + (errors.length ? 'has-error' : '')}><span className="status-icon">{errors.length ? <X size={14} /> : <ShieldCheck size={15} />}</span><div><strong>{errors.length ? '缓存不变量异常' : '缓存不变量通过'}</strong><small>{errors.length ? errors[0] : '位置索引 · 页面槽位 · 引用状态'}</small></div></section>
           </aside>
-        </section>}
+          </section>
+        </div>}
+
+        {view === 'recovery' && <RecoveryView />}
 
         {view === 'draft' && <section className="module-view panel"><div className="module-title"><div className="panel-kicker">DRAFT / VERIFIER</div><h2>草稿模型输出与验证判定</h2><p>最近一轮的提议位置、逐 token 判定和验证模型最终提交结果。</p></div><div className="table-wrap"><table><thead><tr><th>位置</th><th>草稿 token</th><th>验证模型 token</th><th>判定</th><th>结果</th></tr></thead><tbody>{latest ? state.tokens.filter((token) => token.round === latest.id).map((token) => <tr key={token.id}><td className="mono">{token.position}</td><td>{token.source === 'draft' ? token.text : '—'}</td><td>{token.source === 'verifier' ? token.text : token.decision === 'accepted' ? token.text : '—'}</td><td><span className={'decision-pill ' + token.decision}>{token.decision === 'accepted' ? '接受' : token.decision === 'rejected' ? '拒绝' : '替代 token'}</span></td><td>{token.source === 'verifier' ? '已提交' : token.decision === 'accepted' ? '保留 KV' : '回滚草稿'}</td></tr>) : <tr><td colSpan={5} className="empty-cell">执行一轮后查看验证明细</td></tr>}</tbody></table></div></section>}
 
